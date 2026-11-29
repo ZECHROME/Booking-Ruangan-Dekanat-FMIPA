@@ -10,7 +10,7 @@ import { addLog, nextId } from '@/lib/store';
 import { MAX_NO_HP } from '@/lib/constants';
 import { jamKeMenit } from '@/lib/time';
 import { MOCK_TODAY } from '@/lib/mock-data';
-import type { ConflictResult } from '@/types';
+import type { ConflictResult, Room } from '@/types';
 
 export type AdminResult = { ok: boolean; message: string; errors?: Record<string, string> };
 const refresh = () => revalidatePath('/', 'layout');
@@ -22,7 +22,15 @@ function cekRoom(i: RoomInput): AdminResult | null {
   const errors: Record<string, string> = {};
   const name = i.name.trim();
   if (!name) errors.name = 'Nama ruangan wajib diisi';
-  else if (rooms.some((r) => r.name.toLowerCase() === name.toLowerCase() && r.id !== i.id)) errors.name = 'Nama ruangan sudah ada';
+  else {
+    for (let index = 0; index < rooms.length; index++) {
+      const room = rooms[index];
+      if (room.name.toLowerCase() === name.toLowerCase() && room.id !== i.id) {
+        errors.name = 'Nama ruangan sudah ada';
+        break;
+      }
+    }
+  }
   if (!Number.isFinite(i.capacity) || i.capacity < 1) errors.capacity = 'Kapasitas minimal 1';
   if (i.facilities.length === 0) errors.facilities = 'Pilih minimal satu fasilitas';
   return Object.keys(errors).length ? { ok: false, message: 'Data belum valid', errors } : null;
@@ -33,12 +41,24 @@ export async function simpanRuanganAction(i: RoomInput): Promise<AdminResult> {
   const bad = cekRoom(i);
   if (bad) return bad;
   const name = i.name.trim();
-  // Lantai diturunkan dari nama: FMIPA 2.1 -> 2, LABKOM -> 0.
-  const m = name.match(/^FMIPA\s+(\d)\./i);
-  const floor = m ? Number(m[1]) : name.toUpperCase().startsWith('LAB') ? 0 : 1;
+  let floor = 1;
+  if (name.toUpperCase().startsWith('LAB')) {
+    floor = 0;
+  } else {
+    const match = name.match(/^FMIPA\s+(\d)\./i);
+    if (match) {
+      floor = Number(match[1]);
+    }
+  }
 
   if (i.id) {
-    const r = rooms.find((x) => x.id === i.id);
+    let r: Room | undefined;
+    for (let index = 0; index < rooms.length; index++) {
+      if (rooms[index].id === i.id) {
+        r = rooms[index];
+        break;
+      }
+    }
     if (!r) return { ok: false, message: 'Ruangan tidak ditemukan' };
     Object.assign(r, { name, capacity: i.capacity, facilities: i.facilities, floor });
     addLog('RUANGAN_DIUBAH', `Ruangan ${name} diperbarui`);
@@ -52,10 +72,22 @@ export async function simpanRuanganAction(i: RoomInput): Promise<AdminResult> {
 
 export async function hapusRuanganAction(id: number): Promise<AdminResult> {
   await requireRole('ADMIN');
-  const idx = rooms.findIndex((r) => r.id === id);
-  if (idx < 0) return { ok: false, message: 'Ruangan tidak ditemukan' };
-  if (schedules.some((s) => s.roomId === id)) return { ok: false, message: 'Ruangan masih dipakai jadwal kuliah' };
-  const [r] = rooms.splice(idx, 1);
+  let index = -1;
+  for (let i = 0; i < rooms.length; i++) {
+    if (rooms[i].id === id) {
+      index = i;
+      break;
+    }
+  }
+  if (index < 0) return { ok: false, message: 'Ruangan tidak ditemukan' };
+
+  for (let i = 0; i < schedules.length; i++) {
+    if (schedules[i].roomId === id) {
+      return { ok: false, message: 'Ruangan masih dipakai jadwal kuliah' };
+    }
+  }
+
+  const [r] = rooms.splice(index, 1);
   addLog('RUANGAN_DIHAPUS', `Ruangan ${r.name} dihapus`);
   refresh();
   return { ok: true, message: `${r.name} dihapus` };

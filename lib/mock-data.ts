@@ -12,15 +12,52 @@ export const MOCK_NOW_MENIT = jam('13:20'); // supaya ada kelas "Berlangsung"
 export const semesterAktif = 'Ganjil 2026 / 2027';
 export const angkatanTerbaru = 2026;
 
-// ---------- Ruangan (kosong, diisi Admin lewat Master Ruangan) ----------
+// ---------- Ruangan ----------
 export const rooms: Room[] = [];
+const jumlahRuangPerLantai = [4, 4, 3];
+
+for (let lantai = 1; lantai <= jumlahRuangPerLantai.length; lantai++) {
+  for (let nomor = 1; nomor <= jumlahRuangPerLantai[lantai - 1]; nomor++) {
+    rooms.push({
+      id: rooms.length + 1,
+      name: `FMIPA ${lantai}.${nomor}`,
+      floor: lantai,
+      capacity: 40,
+      facilities: ['Proyektor', 'Papan tulis', 'AC'],
+    });
+  }
+}
+
+for (let nomor = 1; nomor <= 2; nomor++) {
+  rooms.push({
+    id: rooms.length + 1,
+    name: `LABKOM ${nomor}`,
+    floor: 0,
+    capacity: 30,
+    facilities: ['PC', 'Proyektor', 'AC'],
+  });
+}
 
 // ---------- Kelas ----------
-export const kelasList: Kelas[] = [
-  ...'ABCDEFG'.split('').map((kode, i) => ({ id: i + 1, tipe: 'REGULER' as const, kode })),
-  ...'ABCD'.split('').map((kode, i) => ({ id: i + 8, tipe: 'MKU' as const, kode })),
-];
-export const labelKelas = (k: Kelas): string => `${k.tipe === 'REGULER' ? 'Reguler' : 'MKU'} ${k.kode}`;
+export const kelasList: Kelas[] = [];
+const kodeKelasReguler = 'ABCDEFG';
+const kodeKelasMku = 'ABCD';
+
+for (let i = 0; i < kodeKelasReguler.length; i++) {
+  kelasList.push({ id: i + 1, tipe: 'REGULER', kode: kodeKelasReguler[i] });
+}
+
+for (let i = 0; i < kodeKelasMku.length; i++) {
+  kelasList.push({ id: i + 8, tipe: 'MKU', kode: kodeKelasMku[i] });
+}
+
+export function labelKelas(k: Kelas): string {
+  if (k.tipe === 'REGULER') {
+    return `Reguler ${k.kode}`;
+  } else {
+    return `MKU ${k.kode}`;
+  }
+}
 
 // ---------- Mata kuliah dan dosen (kosong) ----------
 export const courses: Course[] = [];
