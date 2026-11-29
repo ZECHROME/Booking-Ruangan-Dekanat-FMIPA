@@ -7,6 +7,8 @@ import { ambilSemesterAktif } from '@/lib/db/semester';
 import { ambilDaftarKorma } from '@/lib/db/korma';
 import { ambilDaftarMahasiswa } from '@/lib/db/user';
 
+export const instant = false;
+
 export default async function Page() {
   await requireRole('ADMIN');
 

@@ -1,7 +1,7 @@
 'use server';
 import { revalidatePath } from 'next/cache';
 import { requireRole } from '@/lib/auth';
-import { MOCK_TODAY } from '@/lib/mock-data';
+import { tanggalHariIniWITA } from '@/lib/time';
 import {
   bookRuangPengganti, cekBentrokBooking, konfirmasiKelas, lepasSlot, type BookInput, type Result,
 } from '@/lib/services/booking';
@@ -11,14 +11,14 @@ type Target = { scheduleId?: number; bookingId?: number };
 
 export async function konfirmasiJalanAction(t: Target): Promise<Result> {
   const user = await requireRole('KORMA');
-  const r = konfirmasiKelas(user, t, MOCK_TODAY);
+  const r = await konfirmasiKelas(user, t, tanggalHariIniWITA());
   if (r.ok) revalidatePath('/', 'layout');
   return r;
 }
 
 export async function lepasSlotAction(t: Target, alasan: string): Promise<Result> {
   const user = await requireRole('KORMA');
-  const r = lepasSlot(user, t, alasan, MOCK_TODAY);
+  const r = await lepasSlot(user, t, alasan, tanggalHariIniWITA());
   if (r.ok) revalidatePath('/', 'layout');
   return r;
 }
