@@ -22,14 +22,18 @@ export const ROLE_HOME: Record<Role, string> = {
 export const MENU_BY_ROLE: Record<Role, { href: string; label: string }[]> = {
   MAHASISWA: [
     { href: '/dashboard', label: 'Dashboard' },
-    { href: '/schedule', label: 'Schedule' },
+    { href: '/schedule', label: 'Jadwal' },
+    { href: '/cari-ruangan', label: 'Cari Ruangan' },
   ],
   KORMA: [
     { href: '/korma', label: 'Dashboard' },
-    { href: '/schedule', label: 'Schedule' },
+    { href: '/schedule', label: 'Jadwal' },
+    { href: '/cari-ruangan', label: 'Cari Ruangan' },
   ],
   ADMIN: [
     { href: '/admin', label: 'Dashboard' },
+    { href: '/schedule', label: 'Jadwal' },
+    { href: '/cari-ruangan', label: 'Cari Ruangan' },
     { href: '/admin/ruangan', label: 'Master Ruangan' },
     { href: '/admin/korma', label: 'Master Korma' },
     { href: '/admin/jadwal', label: 'Master Jadwal' },
