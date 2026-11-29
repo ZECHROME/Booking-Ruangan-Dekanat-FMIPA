@@ -1,0 +1,277 @@
+// =====================================================================
+// SKEMA DATABASE - Sistem Booking Ruang Dekanat FMIPA
+// Pemilik file ini: Kenneth. Xean mengajukan perubahan lewat Kenneth.
+//
+// Cara pakai (setelah mengubah file ini):
+//   npx prisma db push      -> membuat / memperbarui tabel di MySQL
+//   npx prisma generate     -> membuat ulang Prisma Client (otomatis ikut db push)
+//
+// Aturan penamaan:
+//   - Nama model (huruf besar di depan) = nama di kode TypeScript, misal prisma.user
+//   - @@map("...")                      = nama tabel asli di MySQL
+//   - Nama field sengaja SAMA dengan types/index.ts supaya tim tidak bingung
+//   - Jam disimpan sebagai menit sejak 00:00 (13:00 = 780)
+//   - Tanggal disimpan sebagai teks 'YYYY-MM-DD'
+// =====================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------
+// ENUM (pilihan nilai tetap)
+// ---------------------------------------------------------------------
+enum Role {
+  MAHASISWA
+  KORMA
+  ADMIN
+}
+
+enum KelasTipe {
+  REGULER
+  MKU
+}
+
+// Hanya 4 status (Cancelled digabung ke RELEASED), sama dengan kode.
+enum BookingStatus {
+  SHADOW_BOOKED
+  CONFIRMED
+  BOOKED
+  RELEASED
+}
+
+// ---------------------------------------------------------------------
+// SEMESTER
+// ---------------------------------------------------------------------
+model Semester {
+  id       Int     @id @default(autoincrement())
+  nama     String  @unique @db.VarChar(50) // contoh: "Ganjil 2026 / 2027"
+  isActive Boolean @default(false)
+
+  kormaAssignments KormaAssignment[]
+  schedules        Schedule[]
+  bookings         Booking[]
+
+  @@map("semester")
+}
+
+// ---------------------------------------------------------------------
+// KELAS (Reguler A-G dan MKU A-D)
+// ---------------------------------------------------------------------
+model Kelas {
+  id   Int       @id @default(autoincrement())
+  tipe KelasTipe
+  kode String    @db.VarChar(5) // A-G untuk Reguler, A-D untuk MKU
+
+  users            User[]
+  kormaAssignments KormaAssignment[]
+  schedules        Schedule[]
+  offerings        CourseOffering[]
+  bookings         Booking[]
+
+  @@unique([tipe, kode])
+  @@map("kelas")
+}
+
+// ---------------------------------------------------------------------
+// USERS (Mahasiswa, Korma, Admin) - tabel milik Kenneth
+// ---------------------------------------------------------------------
+model User {
+  id           Int      @id @default(autoincrement())
+  nim          String   @unique @db.VarChar(10)
+  nama         String   @db.VarChar(100)
+  passwordHash String   @db.VarChar(255) // HASIL hash bcrypt, bukan password asli
+  role         Role     @default(MAHASISWA)
+  angkatan     Int
+  kelasId      Int?
+  createdAt    DateTime @default(now())
+
+  // Pembatasan login: 5 kali gagal berturut-turut -> terkunci 5 menit
+  gagalLoginCount Int       @default(0)
+  terkunciSampai  DateTime?
+
+  kelas            Kelas?            @relation(fields: [kelasId], references: [id])
+  kormaAssignments KormaAssignment[]
+  bookings         Booking[]
+  riwayat          BookingHistory[]
+  logs             ActivityLog[]
+
+  @@map("users")
+}
+
+// ---------------------------------------------------------------------
+// KORMA_ASSIGNMENTS - penugasan Korma per kelas per semester
+// Dicabut = isActive false + revokedAt terisi (baris TIDAK dihapus -> riwayat aman)
+// ---------------------------------------------------------------------
+model KormaAssignment {
+  id         Int       @id @default(autoincrement())
+  userId     Int
+  kelasId    Int
+  semesterId Int
+  noHp       String    @db.VarChar(15)
+  isActive   Boolean   @default(true)
+  assignedAt DateTime  @default(now())
+  revokedAt  DateTime?
+
+  user     User     @relation(fields: [userId], references: [id])
+  kelas    Kelas    @relation(fields: [kelasId], references: [id])
+  semester Semester @relation(fields: [semesterId], references: [id])
+
+  @@index([kelasId, semesterId, isActive])
+  @@index([userId, isActive])
+  @@map("korma_assignments")
+}
+
+// ---------------------------------------------------------------------
+// ROOMS, COURSES, DOSEN, SCHEDULES, OFFERINGS - tabel milik Xean
+// (Kenneth hanya menuliskannya di sini karena schema.prisma satu file)
+// ---------------------------------------------------------------------
+model Room {
+  id         Int    @id @default(autoincrement())
+  name       String @unique @db.VarChar(50) // contoh: "FMIPA 2.1"
+  floor      Int // 1-3 = lantai gedung FMIPA, 0 = Lab Komputer
+  capacity   Int
+  facilities Json // isinya array teks, contoh: ["Proyektor", "AC"]
+
+  schedules Schedule[]
+  bookings  Booking[]
+
+  @@map("rooms")
+}
+
+model Course {
+  id   Int    @id @default(autoincrement())
+  kode String @unique @db.VarChar(20)
+  nama String @db.VarChar(100)
+  sks  Int
+
+  schedules Schedule[]
+  offerings CourseOffering[]
+
+  @@map("courses")
+}
+
+model Dosen {
+  id   Int    @id @default(autoincrement())
+  nama String @db.VarChar(100)
+
+  schedules Schedule[]
+
+  @@map("dosen")
+}
+
+model Schedule {
+  id         Int @id @default(autoincrement())
+  courseId   Int
+  kelasId    Int
+  roomId     Int
+  dosenId    Int
+  semesterId Int
+  hari       Int // 0 = Minggu ... 6 = Sabtu
+  startTime  Int // menit sejak 00:00
+  endTime    Int
+  angkatan   Int
+
+  course   Course   @relation(fields: [courseId], references: [id])
+  kelas    Kelas    @relation(fields: [kelasId], references: [id])
+  room     Room     @relation(fields: [roomId], references: [id])
+  dosen    Dosen    @relation(fields: [dosenId], references: [id])
+  semester Semester @relation(fields: [semesterId], references: [id])
+
+  bookings Booking[]
+  offering CourseOffering?
+
+  @@index([roomId, hari])
+  @@map("schedules")
+}
+
+// Mata kuliah yang ditawarkan ke satu kelas. scheduleId kosong = jadwal belum diinput.
+model CourseOffering {
+  id         Int  @id @default(autoincrement())
+  courseId   Int
+  kelasId    Int
+  angkatan   Int
+  scheduleId Int? @unique
+
+  course   Course    @relation(fields: [courseId], references: [id])
+  kelas    Kelas     @relation(fields: [kelasId], references: [id])
+  schedule Schedule? @relation(fields: [scheduleId], references: [id])
+
+  @@unique([courseId, kelasId, angkatan])
+  @@map("course_offerings")
+}
+
+// ---------------------------------------------------------------------
+// BOOKINGS - tabel milik Kenneth
+// scheduleId kosong  = booking ruang pengganti (dibuat Korma)
+// scheduleId terisi  = "override" status untuk satu jadwal pada satu tanggal
+// ---------------------------------------------------------------------
+model Booking {
+  id         Int           @id @default(autoincrement())
+  scheduleId Int?
+  roomId     Int
+  kelasId    Int
+  semesterId Int
+  tanggal    String        @db.VarChar(10) // 'YYYY-MM-DD'
+  startTime  Int
+  endTime    Int
+  status     BookingStatus
+  reason     String?       @db.VarChar(255)
+  bookedBy   Int
+  createdAt  DateTime      @default(now())
+
+  schedule Schedule? @relation(fields: [scheduleId], references: [id])
+  room     Room      @relation(fields: [roomId], references: [id])
+  kelas    Kelas     @relation(fields: [kelasId], references: [id])
+  semester Semester  @relation(fields: [semesterId], references: [id])
+  pemesan  User      @relation(fields: [bookedBy], references: [id])
+
+  riwayat BookingHistory[]
+
+  // Satu jadwal hanya boleh punya satu baris override per tanggal.
+  // (scheduleId kosong boleh banyak, jadi tidak mengganggu booking pengganti)
+  @@unique([scheduleId, tanggal])
+  @@index([roomId, tanggal])
+  @@map("bookings")
+}
+
+// ---------------------------------------------------------------------
+// BOOKING_HISTORY - setiap perpindahan status booking dicatat di sini
+// ---------------------------------------------------------------------
+model BookingHistory {
+  id         Int            @id @default(autoincrement())
+  bookingId  Int
+  fromStatus BookingStatus? // kosong = booking baru dibuat
+  toStatus   BookingStatus
+  actorId    Int
+  note       String?        @db.VarChar(255)
+  createdAt  DateTime       @default(now())
+
+  booking Booking @relation(fields: [bookingId], references: [id])
+  actor   User    @relation(fields: [actorId], references: [id])
+
+  @@map("booking_history")
+}
+
+// ---------------------------------------------------------------------
+// ACTIVITY_LOGS - "Aktivitas Terbaru" di halaman Overview Admin
+// ---------------------------------------------------------------------
+model ActivityLog {
+  id        Int      @id @default(autoincrement())
+  aksi      String   @db.VarChar(50) // contoh: KORMA_DITETAPKAN
+  detail    String   @db.VarChar(255)
+  entitas   String?  @db.VarChar(50)
+  entitasId Int?
+  actorId   Int?
+  createdAt DateTime @default(now())
+
+  actor User? @relation(fields: [actorId], references: [id])
+
+  @@index([createdAt])
+  @@map("activity_logs")
+}
