@@ -32,7 +32,11 @@ export function RuanganManager({ rooms }: { rooms: Room[] }) {
     if (!hapus) return;
     start(async () => {
       const r = await hapusRuanganAction(hapus.id);
-      r.ok ? toast.success(r.message) : toast.error(r.message);
+      if (r.ok) {
+        toast.success(r.message);
+      } else {
+        toast.error(r.message);
+      }
       setHapus(null);
     });
   }

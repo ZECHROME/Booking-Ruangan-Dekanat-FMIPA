@@ -1,75 +1,116 @@
-import { bookings, getCourse, getKelas, getRoom, labelKelas, schedules } from '@/lib/mock-data';
+import { prisma } from '@/lib/prisma';
+import { labelKelas, type DB } from '@/lib/db/helper';
 import { hariDariTanggal, rentangJam } from '@/lib/time';
 import type { ConflictResult } from '@/types';
 
-// A mulai sebelum B selesai DAN B mulai sebelum A selesai. 13:00-15:00 dan 15:00-17:00 tidak bentrok.
+// 13:00-15:00 dan 15:00-17:00 tidak bentrok.
 export const overlap = (aMulai: number, aSelesai: number, bMulai: number, bSelesai: number) =>
   aMulai < bSelesai && bMulai < aSelesai;
 
 const OK: ConflictResult = { conflict: false, message: null };
 
-// Bentrok ruangan pada tanggal tertentu: jadwal kuliah (hari sama) + booking. RELEASED tidak menghalangi.
-export function detectRoomConflict(q: {
-  roomId: number;
-  tanggal: string;
-  startTime: number;
-  endTime: number;
-  excludeBookingId?: number;
-}): ConflictResult {
+export async function detectRoomConflict(
+  q: {
+    roomId: number;
+    tanggal: string;
+    startTime: number;
+    endTime: number;
+    excludeBookingId?: number;
+  },
+  db: DB = prisma,
+): Promise<ConflictResult> {
   const hari = hariDariTanggal(q.tanggal);
+  const jadwalList = await db.schedule.findMany({
+    where: { roomId: q.roomId, hari: hari },
+    include: {
+      course: true,
+      kelas: true,
+      bookings: { where: { tanggal: q.tanggal } },
+    },
+  });
 
-  for (const s of schedules) {
-    if (s.roomId !== q.roomId || s.hari !== hari) continue;
-    if (!overlap(q.startTime, q.endTime, s.startTime, s.endTime)) continue;
-    const override = bookings.find((b) => b.scheduleId === s.id && b.tanggal === q.tanggal);
-    if (override?.status === 'RELEASED') continue;
-    const kelas = getKelas(s.kelasId);
+  for (const jadwal of jadwalList) {
+    if (!overlap(q.startTime, q.endTime, jadwal.startTime, jadwal.endTime)) {
+      continue;
+    }
+
+    const override = jadwal.bookings[0];
+    if (override !== undefined && override.status === 'RELEASED') {
+      continue;
+    }
+
     return {
       conflict: true,
-      message: `Bentrok dengan ${getCourse(s.courseId)?.nama} ${kelas ? labelKelas(kelas) : ''} jam ${rentangJam(s.startTime, s.endTime)}`,
+      message: `Bentrok dengan ${jadwal.course.nama} ${labelKelas(jadwal.kelas)} jam ${rentangJam(jadwal.startTime, jadwal.endTime)}`,
     };
   }
 
-  for (const b of bookings) {
-    if (b.scheduleId !== null || b.id === q.excludeBookingId) continue;
-    if (b.roomId !== q.roomId || b.tanggal !== q.tanggal || b.status === 'RELEASED') continue;
-    if (!overlap(q.startTime, q.endTime, b.startTime, b.endTime)) continue;
-    const kelas = getKelas(b.kelasId);
+  const bookingList = await db.booking.findMany({
+    where: {
+      roomId: q.roomId,
+      tanggal: q.tanggal,
+      scheduleId: null,
+      status: { not: 'RELEASED' },
+      ...(q.excludeBookingId === undefined ? {} : { id: { not: q.excludeBookingId } }),
+    },
+    include: { kelas: true },
+  });
+
+  for (const booking of bookingList) {
+    if (!overlap(q.startTime, q.endTime, booking.startTime, booking.endTime)) {
+      continue;
+    }
+
     return {
       conflict: true,
-      message: `Bentrok dengan booking pengganti ${kelas ? labelKelas(kelas) : ''} jam ${rentangJam(b.startTime, b.endTime)}`,
+      message: `Bentrok dengan booking pengganti ${labelKelas(booking.kelas)} jam ${rentangJam(booking.startTime, booking.endTime)}`,
     };
   }
+
   return OK;
 }
 
-// Bentrok saat Admin menginput jadwal mingguan: ruangan yang sama ATAU kelas (angkatan) yang sama.
-export function detectScheduleConflict(q: {
-  roomId: number;
-  hari: number;
-  startTime: number;
-  endTime: number;
-  kelasId: number;
-  angkatan: number;
-  excludeScheduleId?: number;
-}): ConflictResult {
-  for (const s of schedules) {
-    if (s.id === q.excludeScheduleId || s.hari !== q.hari) continue;
-    if (!overlap(q.startTime, q.endTime, s.startTime, s.endTime)) continue;
-    const kelas = getKelas(s.kelasId);
-    const kelasLabel = kelas ? labelKelas(kelas) : '';
-    if (s.roomId === q.roomId) {
+export async function detectScheduleConflict(
+  q: {
+    roomId: number;
+    hari: number;
+    startTime: number;
+    endTime: number;
+    kelasId: number;
+    angkatan: number;
+    semesterId: number;
+    excludeScheduleId?: number;
+  },
+  db: DB = prisma,
+): Promise<ConflictResult> {
+  const jadwalList = await db.schedule.findMany({
+    where: {
+      semesterId: q.semesterId,
+      hari: q.hari,
+      ...(q.excludeScheduleId === undefined ? {} : { id: { not: q.excludeScheduleId } }),
+    },
+    include: { course: true, kelas: true, room: true },
+  });
+
+  for (const jadwal of jadwalList) {
+    if (!overlap(q.startTime, q.endTime, jadwal.startTime, jadwal.endTime)) {
+      continue;
+    }
+
+    if (jadwal.roomId === q.roomId) {
       return {
         conflict: true,
-        message: `Bentrok dengan ${getCourse(s.courseId)?.nama} ${kelasLabel} di ${getRoom(s.roomId)?.name} jam ${rentangJam(s.startTime, s.endTime)}`,
+        message: `Bentrok dengan ${jadwal.course.nama} ${labelKelas(jadwal.kelas)} di ${jadwal.room.name} jam ${rentangJam(jadwal.startTime, jadwal.endTime)}`,
       };
     }
-    if (s.kelasId === q.kelasId && s.angkatan === q.angkatan) {
+
+    if (jadwal.kelasId === q.kelasId && jadwal.angkatan === q.angkatan) {
       return {
         conflict: true,
-        message: `Kelas ini sudah punya ${getCourse(s.courseId)?.nama} jam ${rentangJam(s.startTime, s.endTime)}`,
+        message: `Kelas ini sudah punya ${jadwal.course.nama} jam ${rentangJam(jadwal.startTime, jadwal.endTime)}`,
       };
     }
   }
+
   return OK;
 }
