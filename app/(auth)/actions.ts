@@ -2,16 +2,15 @@
 import { redirect } from 'next/navigation';
 import { createSession } from '@/lib/auth';
 import { ROLE_HOME } from '@/lib/constants';
-import { angkatanTerbaru, getKelas, mockUsers } from '@/lib/mock-data';
-import { addLog, nextId } from '@/lib/store';
+import { angkatanTerbaru } from '@/lib/mock-data';
+import { prisma } from '@/lib/prisma';
+import { cekPassword } from '@/lib/password';
+import {
+  buatMahasiswa, catatLoginGagal, cariUserByNim, resetLoginGagal, sisaMenitTerkunci,
+} from '@/lib/db/user';
 import { angkatanDariNim, daftarSchema } from '@/lib/validators/auth';
 
 export type AuthState = { errors?: Record<string, string>; values?: Record<string, string> };
-
-// Pembatasan percobaan login: 5 kali gagal berturut-turut -> tunggu 5 menit (SKPL / Bab 6.2 no. 7).
-const gagalLogin = new Map<string, { count: number; until: number }>();
-const MAKS_GAGAL = 5;
-const KUNCI_MS = 5 * 60 * 1000;
 
 export async function loginAction(_prev: AuthState, fd: FormData): Promise<AuthState> {
   const nim = String(fd.get('nim') ?? '').trim();
@@ -21,22 +20,27 @@ export async function loginAction(_prev: AuthState, fd: FormData): Promise<AuthS
   if (!nim) return { values, errors: { nim: 'NIM wajib diisi' } };
   if (!password) return { values, errors: { password: 'Password wajib diisi' } };
 
-  const rec = gagalLogin.get(nim);
-  if (rec && rec.until > Date.now()) {
-    const menit = Math.ceil((rec.until - Date.now()) / 60000);
-    return { values, errors: { password: `Terlalu banyak percobaan. Coba lagi dalam ${menit} menit` } };
+  // 1. Cari NIM di database
+  const user = await cariUserByNim(nim);
+  if (user === null) {
+    return { values, errors: { nim: 'NIM tidak ditemukan' } };
   }
 
-  const user = mockUsers.find((u) => u.nim === nim);
-  if (!user) return { values, errors: { nim: 'NIM tidak ditemukan' } };
+  // 2. Akun sedang terkunci? (5 kali gagal berturut-turut)
+  const sisaMenit = sisaMenitTerkunci(user);
+  if (sisaMenit > 0) {
+    return { values, errors: { password: `Terlalu banyak percobaan. Coba lagi dalam ${sisaMenit} menit` } };
+  }
 
-  if (user.password !== password) {
-    const count = (rec && rec.until === 0 ? rec.count : 0) + 1;
-    gagalLogin.set(nim, count >= MAKS_GAGAL ? { count: 0, until: Date.now() + KUNCI_MS } : { count, until: 0 });
+  // 3. Cocokkan password dengan hash
+  const cocok = await cekPassword(password, user.passwordHash);
+  if (cocok === false) {
+    await catatLoginGagal(user.id);
     return { values, errors: { password: 'Password salah' } };
   }
 
-  gagalLogin.delete(nim);
+  // 4. Berhasil
+  await resetLoginGagal(user.id);
   await createSession(user.id);
   redirect(ROLE_HOME[user.role]);
 }
@@ -59,20 +63,23 @@ export async function daftarAction(_prev: AuthState, fd: FormData): Promise<Auth
 
   const d = parsed.data;
   const angkatan = angkatanDariNim(d.nim);
-  const kelas = getKelas(d.kelasId);
   if (angkatan > angkatanTerbaru) return { values, errors: { nim: 'Angkatan pada NIM tidak valid' } };
-  if (mockUsers.some((u) => u.nim === d.nim)) return { values, errors: { nim: 'NIM sudah terdaftar' } };
-  if (!kelas) return { values, errors: { kelasId: 'Kelas tidak ditemukan' } };
+
+  const sudahAda = await cariUserByNim(d.nim);
+  if (sudahAda !== null) return { values, errors: { nim: 'NIM sudah terdaftar' } };
+
+  const kelas = await prisma.kelas.findUnique({ where: { id: d.kelasId } });
+  if (kelas === null) return { values, errors: { kelasId: 'Kelas tidak ditemukan' } };
   if (kelas.tipe === 'MKU' && angkatan !== angkatanTerbaru) {
     return { values, errors: { kelasId: 'Kelas MKU hanya untuk angkatan terbaru' } };
   }
 
-  const user = {
-    id: nextId(mockUsers), nim: d.nim, nama: d.nama, role: 'MAHASISWA' as const,
-    angkatan, kelasId: kelas.id, password: d.password, // Minggu 2: simpan hash, bukan teks biasa
-  };
-  mockUsers.push(user);
-  addLog('AKUN_DIDAFTARKAN', `${user.nama} (${user.nim}) mendaftar`);
+  // Password di-hash di dalam buatMahasiswa. Hasilnya null kalau NIM ternyata baru saja didaftarkan orang lain.
+  const user = await buatMahasiswa({
+    nim: d.nim, nama: d.nama, angkatan, kelasId: kelas.id, password: d.password,
+  });
+  if (user === null) return { values, errors: { nim: 'NIM sudah terdaftar' } };
+
   await createSession(user.id);
   redirect(ROLE_HOME.MAHASISWA);
 }

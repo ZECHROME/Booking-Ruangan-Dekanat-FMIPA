@@ -1,11 +1,11 @@
 // Sesi login. Cookie httpOnly berisi "<userId>.<tanda tangan HMAC>".
-// Minggu 2: ganti pencarian pengguna ke database (Prisma) dan password ke hash argon2/bcrypt.
+// Data pengguna sekarang diambil dari DATABASE (tabel users), bukan dari data dummy.
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { createHmac, timingSafeEqual } from 'crypto';
-import { mockUsers } from '@/lib/mock-data';
+import { cariUserById } from '@/lib/db/user';
 import { ROLE_HOME } from '@/lib/constants';
-import type { MockUser, Role } from '@/types';
+import type { Role, User } from '@/types';
 
 const COOKIE = 'session';
 const MAX_AGE = 60 * 60 * 8; // 8 jam
@@ -27,26 +27,46 @@ export async function destroySession() {
   (await cookies()).delete(COOKIE);
 }
 
-export async function getCurrentUser(): Promise<MockUser | null> {
+// Mengembalikan pengguna yang sedang login, atau null kalau belum login.
+// Role dibaca dari database pada SETIAP permintaan, jadi kalau Admin mencabut role Korma,
+// efeknya langsung terasa tanpa perlu login ulang.
+export async function getCurrentUser(): Promise<User | null> {
   const raw = (await cookies()).get(COOKIE)?.value;
   if (!raw) return null;
+
   const [id, sig] = raw.split('.');
   if (!id || !sig) return null;
+
+  // Periksa tanda tangan cookie supaya tidak bisa dipalsukan
   const expected = sign(id);
   const a = Buffer.from(sig);
   const b = Buffer.from(expected);
   if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
-  return mockUsers.find((u) => u.id === Number(id)) ?? null;
+
+  const userDb = await cariUserById(Number(id));
+  if (userDb === null) {
+    return null;
+  }
+
+  // Sengaja hanya mengambil field yang aman. passwordHash TIDAK boleh ikut keluar dari sini.
+  return {
+    id: userDb.id,
+    nim: userDb.nim,
+    nama: userDb.nama,
+    role: userDb.role,
+    angkatan: userDb.angkatan,
+    kelasId: userDb.kelasId,
+  };
 }
 
-export async function requireUser(): Promise<MockUser> {
+export async function requireUser(): Promise<User> {
   const user = await getCurrentUser();
   if (!user) redirect('/login');
   return user;
 }
 
 // Dipanggil di setiap halaman DAN setiap server action. Menyembunyikan menu saja tidak cukup.
-export async function requireRole(...roles: Role[]): Promise<MockUser> {
+export async function requireRole(...roles: Role[]): Promise<User> {
   const user = await requireUser();
   if (!roles.includes(user.role)) redirect(ROLE_HOME[user.role]);
   return user;

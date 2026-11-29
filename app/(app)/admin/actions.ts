@@ -2,14 +2,18 @@
 import { revalidatePath } from 'next/cache';
 import { requireRole } from '@/lib/auth';
 import {
-  angkatanTerbaru, dosenList, getCourse, getKelas, getRoom, kormaAssignments, labelKelas, mockUsers,
-  offerings, rooms, schedules, semesterAktif,
+  angkatanTerbaru, dosenList, getCourse, getKelas, getRoom, labelKelas, offerings, rooms, schedules,
 } from '@/lib/mock-data';
 import { detectScheduleConflict } from '@/lib/services/conflict';
 import { addLog, nextId } from '@/lib/store';
 import { MAX_NO_HP } from '@/lib/constants';
 import { jamKeMenit } from '@/lib/time';
-import { MOCK_TODAY } from '@/lib/mock-data';
+import { prisma } from '@/lib/prisma';
+import { ambilSemesterAktif } from '@/lib/db/semester';
+import { cariUserById } from '@/lib/db/user';
+import {
+  cabutKorma, tetapkanKorma, ubahNoHpKorma, type KormaConflict as DbKormaConflict,
+} from '@/lib/db/korma';
 import type { ConflictResult } from '@/types';
 
 export type AdminResult = { ok: boolean; message: string; errors?: Record<string, string> };
@@ -62,73 +66,76 @@ export async function hapusRuanganAction(id: number): Promise<AdminResult> {
 }
 
 // ---------- Korma ----------
-export type KormaConflict = { nama: string; kelas: string; semester: string; sejak: string };
+// Sudah memakai database. Aturan "satu Korma aktif per kelas per semester" ada di lib/db/korma.ts.
+export type KormaConflict = DbKormaConflict;
 export type KormaResult = AdminResult & { conflict?: KormaConflict };
 
 type KormaInput = { userId: number; kelasId: number; semester: string; noHp: string };
 
 export async function tetapkanKormaAction(i: KormaInput): Promise<KormaResult> {
-  await requireRole('ADMIN');
+  const admin = await requireRole('ADMIN');
   const errors: Record<string, string> = {};
-  const user = mockUsers.find((u) => u.id === i.userId && u.role !== 'ADMIN');
-  const kelas = getKelas(i.kelasId);
   const noHp = i.noHp.replace(/\s|-/g, '');
-  if (!user) errors.userId = 'Pilih mahasiswa';
-  if (!kelas) errors.kelasId = 'Pilih kelas';
-  if (i.semester !== semesterAktif) errors.semester = 'Semester tidak valid';
-  if (!/^\d+$/.test(noHp)) errors.noHp = 'Nomor HP hanya berisi angka';
-  else if (noHp.length > MAX_NO_HP) errors.noHp = `Nomor HP maksimal ${MAX_NO_HP} digit`;
-  else if (noHp.length < 8) errors.noHp = 'Nomor HP terlalu pendek';
-  if (user && kelas?.tipe === 'MKU' && user.angkatan !== angkatanTerbaru) errors.kelasId = 'Kelas MKU hanya untuk angkatan terbaru';
-  if (Object.keys(errors).length) return { ok: false, message: 'Data belum valid', errors };
 
-  // Aturan: satu Korma aktif per kelas per semester.
-  const aktif = kormaAssignments.find((a) => a.kelasId === i.kelasId && a.semester === i.semester && a.isActive);
-  if (aktif) {
-    const lama = mockUsers.find((u) => u.id === aktif.userId);
-    return {
-      ok: false,
-      message: 'Gagal assign Korma',
-      conflict: {
-        nama: lama?.nama ?? '-', kelas: labelKelas(kelas!), semester: aktif.semester, sejak: aktif.assignedAt ?? MOCK_TODAY,
-      },
-    };
+  const semester = await ambilSemesterAktif();
+  const user = await cariUserById(i.userId);
+  const kelas = await prisma.kelas.findUnique({ where: { id: i.kelasId } });
+
+  if (user === null || user.role === 'ADMIN') {
+    errors.userId = 'Pilih mahasiswa';
+  }
+  if (kelas === null) {
+    errors.kelasId = 'Pilih kelas';
+  }
+  if (semester === null || i.semester !== semester.nama) {
+    errors.semester = 'Semester tidak valid';
   }
 
-  kormaAssignments.push({
-    id: nextId(kormaAssignments), userId: user!.id, kelasId: i.kelasId, semester: i.semester,
-    noHp, isActive: true, assignedAt: MOCK_TODAY,
-  });
-  user!.role = 'KORMA';
-  addLog('KORMA_DITETAPKAN', `${user!.nama} ditetapkan sebagai Korma. ${labelKelas(kelas!)} - ${i.semester}`);
-  refresh();
-  return { ok: true, message: `${user!.nama} ditetapkan sebagai Korma ${labelKelas(kelas!)}` };
+  if (!/^\d+$/.test(noHp)) {
+    errors.noHp = 'Nomor HP hanya berisi angka';
+  } else if (noHp.length > MAX_NO_HP) {
+    errors.noHp = `Nomor HP maksimal ${MAX_NO_HP} digit`;
+  } else if (noHp.length < 8) {
+    errors.noHp = 'Nomor HP terlalu pendek';
+  }
+
+  if (user !== null && kelas !== null && kelas.tipe === 'MKU' && user.angkatan !== angkatanTerbaru) {
+    errors.kelasId = 'Kelas MKU hanya untuk angkatan terbaru';
+  }
+
+  if (Object.keys(errors).length > 0) {
+    return { ok: false, message: 'Data belum valid', errors };
+  }
+
+  const hasil = await tetapkanKorma({ userId: i.userId, kelasId: i.kelasId, noHp, adminId: admin.id });
+  if (hasil.ok) {
+    refresh();
+  }
+  return hasil;
 }
 
 export async function ubahNoHpKormaAction(id: number, noHpRaw: string): Promise<AdminResult> {
-  await requireRole('ADMIN');
+  const admin = await requireRole('ADMIN');
   const noHp = noHpRaw.replace(/\s|-/g, '');
-  if (!/^\d{8,15}$/.test(noHp)) return { ok: false, message: 'Nomor HP 8-15 digit angka', errors: { noHp: 'Nomor HP 8-15 digit angka' } };
-  const a = kormaAssignments.find((x) => x.id === id && x.isActive);
-  if (!a) return { ok: false, message: 'Penugasan tidak ditemukan' };
-  a.noHp = noHp;
-  addLog('KORMA_DIUBAH', `Nomor HP Korma diperbarui`);
-  refresh();
-  return { ok: true, message: 'Nomor HP diperbarui' };
+  if (!/^\d{8,15}$/.test(noHp)) {
+    return { ok: false, message: 'Nomor HP 8-15 digit angka', errors: { noHp: 'Nomor HP 8-15 digit angka' } };
+  }
+
+  const hasil = await ubahNoHpKorma(id, noHp, admin.id);
+  if (hasil.ok) {
+    refresh();
+  }
+  return hasil;
 }
 
 // Pencabutan hanya menandai tidak aktif. Baris dan akun mahasiswa tidak dihapus (riwayat tetap ada).
 export async function cabutKormaAction(id: number): Promise<AdminResult> {
-  await requireRole('ADMIN');
-  const a = kormaAssignments.find((x) => x.id === id && x.isActive);
-  if (!a) return { ok: false, message: 'Penugasan tidak ditemukan' };
-  a.isActive = false;
-  a.revokedAt = MOCK_TODAY;
-  const user = mockUsers.find((u) => u.id === a.userId);
-  if (user && !kormaAssignments.some((x) => x.userId === user.id && x.isActive)) user.role = 'MAHASISWA';
-  addLog('KORMA_DICABUT', `Role Korma ${user?.nama ?? ''} dicabut. ${labelKelas(getKelas(a.kelasId)!)}`);
-  refresh();
-  return { ok: true, message: 'Role Korma dicabut. Riwayat tetap tersimpan.' };
+  const admin = await requireRole('ADMIN');
+  const hasil = await cabutKorma(id, admin.id);
+  if (hasil.ok) {
+    refresh();
+  }
+  return hasil;
 }
 
 // ---------- Jadwal ----------

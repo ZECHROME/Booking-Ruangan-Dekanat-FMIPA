@@ -7,7 +7,8 @@ import { bolehPindah } from '@/lib/services/booking-state';
 import { detectRoomConflict } from '@/lib/services/conflict';
 import { addHistory, addLog, nextId } from '@/lib/store';
 import { MAX_ALASAN } from '@/lib/constants';
-import type { Booking, BookingStatus, MockUser } from '@/types';
+import { simpanBookingPengganti } from '@/lib/db/booking';
+import type { Booking, BookingStatus, User } from '@/types';
 
 export type KormaItem = {
   key: string;
@@ -62,7 +63,7 @@ export function getKormaItems(userId: number, tanggal: string): KormaItem[] {
 type Target = { scheduleId?: number; bookingId?: number };
 
 // Menemukan booking (atau jadwal tanpa booking) dan memastikan milik Korma ini.
-function resolve(user: MockUser, t: Target, tanggal: string) {
+function resolve(user: User, t: Target, tanggal: string) {
   const kelasIds = kelasMilikKorma(user.id);
   if (t.scheduleId !== undefined) {
     const s = schedules.find((x) => x.id === t.scheduleId);
@@ -77,7 +78,7 @@ function resolve(user: MockUser, t: Target, tanggal: string) {
   return { booking: b, kelasId: b.kelasId, status: b.status };
 }
 
-function pindahStatus(user: MockUser, t: Target, tanggal: string, ke: BookingStatus, reason?: string): Result {
+function pindahStatus(user: User, t: Target, tanggal: string, ke: BookingStatus, reason?: string): Result {
   const r = resolve(user, t, tanggal);
   if ('error' in r && r.error) return gagal(r.error);
   if (!bolehPindah(r.status!, ke)) return gagal(`Status ${r.status} tidak dapat diubah menjadi ${ke}`);
@@ -99,7 +100,7 @@ function pindahStatus(user: MockUser, t: Target, tanggal: string, ke: BookingSta
   return { ok: true, message: '' };
 }
 
-export function konfirmasiKelas(user: MockUser, t: Target, tanggal = MOCK_TODAY): Result {
+export function konfirmasiKelas(user: User, t: Target, tanggal = MOCK_TODAY): Result {
   const r = resolve(user, t, tanggal);
   if ('error' in r && r.error) return gagal(r.error);
   if (r.status !== 'SHADOW_BOOKED') return gagal('Konfirmasi hanya untuk kelas berstatus Shadow Booked');
@@ -108,7 +109,7 @@ export function konfirmasiKelas(user: MockUser, t: Target, tanggal = MOCK_TODAY)
   return res;
 }
 
-export function lepasSlot(user: MockUser, t: Target, alasan: string, tanggal = MOCK_TODAY): Result {
+export function lepasSlot(user: User, t: Target, alasan: string, tanggal = MOCK_TODAY): Result {
   if (!alasan.trim()) return gagal('Alasan wajib dipilih');
   if (alasan.length > MAX_ALASAN) return gagal(`Alasan maksimal ${MAX_ALASAN} karakter`);
   const res = pindahStatus(user, t, tanggal, 'RELEASED', alasan);
@@ -119,7 +120,7 @@ export function lepasSlot(user: MockUser, t: Target, alasan: string, tanggal = M
 export type BookInput = { roomId: number; tanggal: string; startTime: number; endTime: number; reason: string };
 
 export function validasiBooking(input: BookInput): string | null {
-  if (!getRoom(input.roomId)) return 'Ruangan tidak ditemukan';
+  // Keberadaan ruangan diperiksa di dalam transaksi database (lib/db/booking.ts).
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.tanggal)) return 'Tanggal tidak valid';
   if (input.tanggal < MOCK_TODAY) return 'Tanggal tidak boleh sebelum hari ini';
   if (!(input.startTime < input.endTime)) return 'Jam selesai harus setelah jam mulai';
@@ -132,22 +133,12 @@ export function cekBentrokBooking(input: Omit<BookInput, 'reason'>) {
   return detectRoomConflict(input);
 }
 
-// Minggu 2: bungkus dalam prisma.$transaction + SELECT ... FOR UPDATE (Modul bagian 9.3).
-export function bookRuangPengganti(user: MockUser, input: BookInput): Result {
+// Format input diperiksa di sini, lalu penyimpanan + cek bentrok + kunci anti double-booking
+// dilakukan di dalam transaksi database (lib/db/booking.ts).
+export async function bookRuangPengganti(user: User, input: BookInput): Promise<Result> {
   const err = validasiBooking(input);
-  if (err) return gagal(err);
-  const kelasId = kelasMilikKorma(user.id)[0];
-  if (!kelasId) return gagal('Anda tidak memegang kelas aktif pada semester ini');
-
-  const c = detectRoomConflict(input); // cek ulang di sisi server
-  if (c.conflict) return gagal(c.message ?? 'Bentrok jadwal');
-
-  const b: Booking = {
-    id: nextId(bookings), scheduleId: null, roomId: input.roomId, kelasId, tanggal: input.tanggal,
-    startTime: input.startTime, endTime: input.endTime, status: 'BOOKED', reason: input.reason.trim(), bookedBy: user.id,
-  };
-  bookings.push(b);
-  addHistory({ bookingId: b.id, fromStatus: null, toStatus: 'BOOKED', actorId: user.id, note: b.reason });
-  addLog('BOOKING_PENGGANTI', `${user.nama} memesan ${getRoom(b.roomId)?.name} pada ${b.tanggal}`);
-  return { ok: true, message: 'Ruang pengganti berhasil dibooking' };
+  if (err) {
+    return gagal(err);
+  }
+  return await simpanBookingPengganti({ id: user.id, nama: user.nama }, input);
 }
