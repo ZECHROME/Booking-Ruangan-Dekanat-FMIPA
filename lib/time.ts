@@ -55,3 +55,27 @@ export function tanggalBerikutnya(hari: number, dari: string): string {
 
 export const waktuSekarangWITA = (): string =>
   new Date().toLocaleTimeString('en-GB', { timeZone: 'Asia/Makassar', hour: '2-digit', minute: '2-digit', hour12: false });
+
+export function tanggalHariIniWITA(sekarang: Date = new Date()): string {
+  const bagianTanggal = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Makassar',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(sekarang);
+  let tahun = '';
+  let bulan = '';
+  let hari = '';
+
+  for (const bagian of bagianTanggal) {
+    if (bagian.type === 'year') {
+      tahun = bagian.value;
+    } else if (bagian.type === 'month') {
+      bulan = bagian.value;
+    } else if (bagian.type === 'day') {
+      hari = bagian.value;
+    }
+  }
+
+  return `${tahun}-${bulan}-${hari}`;
+}

@@ -17,6 +17,19 @@ export async function cariUserById(id: number) {
   return user;
 }
 
+export async function ambilAngkatanTerbaru(): Promise<number> {
+  const mahasiswaTerbaru = await prisma.user.findFirst({
+    where: { role: { not: 'ADMIN' } },
+    orderBy: { angkatan: 'desc' },
+    select: { angkatan: true },
+  });
+
+  if (mahasiswaTerbaru === null) {
+    return new Date().getFullYear();
+  }
+  return mahasiswaTerbaru.angkatan;
+}
+
 // Mendaftarkan mahasiswa baru. Password di-hash di sini, jadi pemanggil cukup kirim password asli.
 // Mengembalikan null kalau NIM ternyata sudah terdaftar.
 export async function buatMahasiswa(data: {
