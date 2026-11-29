@@ -30,8 +30,16 @@ export function JadwalForm({
   const kelas = kelasList.find((k) => k.id === f.kelasId);
   const angkatanOpsi = [0, 1, 2, 3].map((i) => angkatanTerbaru - i);
   const lengkap = f.courseId && f.kelasId && f.roomId && f.dosenId && f.mulai && f.selesai && f.mulai < f.selesai;
+  const sedangMemeriksa = Boolean(lengkap && memeriksa);
+  const hasilTerlihat = lengkap && !memeriksa ? hasil : null;
 
-  const set = <K extends keyof Awal>(k: K, v: Awal[K]) => { setF((p) => ({ ...p, [k]: v })); setErrors((e) => ({ ...e, [k]: '' })); };
+  const set = <K extends keyof Awal>(k: K, v: Awal[K]) => {
+    seq.current += 1;
+    setF((p) => ({ ...p, [k]: v }));
+    setErrors((e) => ({ ...e, [k]: '' }));
+    setHasil(null);
+    setMemeriksa(false);
+  };
   const payload = (): JadwalInput => ({
     offeringId: f.offeringId, courseId: f.courseId!, kelasId: f.kelasId!, angkatan: f.angkatan,
     roomId: f.roomId!, dosenId: f.dosenId!, hari: f.hari, mulai: f.mulai, selesai: f.selesai,
@@ -39,10 +47,10 @@ export function JadwalForm({
 
   // Cek bentrok langsung (debounce). Form tetap bisa diedit agar Admin dapat mengubah jam atau ruangan.
   useEffect(() => {
-    if (!lengkap) { setHasil(null); return; }
+    if (!lengkap) return;
     const id = ++seq.current;
-    setMemeriksa(true);
     const t = setTimeout(async () => {
+      setMemeriksa(true);
       const r = await cekBentrokJadwalAction(payload());
       if (id !== seq.current) return;
       setHasil(r); setMemeriksa(false);
@@ -161,14 +169,14 @@ export function JadwalForm({
 
         <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
           <div aria-live="polite" className="min-h-5 text-xs">
-            {memeriksa && <span className="text-zinc-500">Memeriksa bentrok...</span>}
-            {!memeriksa && hasil && (hasil.conflict
-              ? <span className="inline-flex items-center gap-1.5 text-amber-400"><AlertTriangle className="h-3.5 w-3.5" />{hasil.message}</span>
+            {sedangMemeriksa && <span className="text-zinc-500">Memeriksa bentrok...</span>}
+            {!sedangMemeriksa && hasilTerlihat && (hasilTerlihat.conflict
+              ? <span className="inline-flex items-center gap-1.5 text-amber-400"><AlertTriangle className="h-3.5 w-3.5" />{hasilTerlihat.message}</span>
               : <span className="inline-flex items-center gap-1.5 text-emerald-400"><CheckCircle2 className="h-3.5 w-3.5" />Tidak ada bentrok pada ruangan dan waktu yang dipilih</span>)}
           </div>
           <div className="flex gap-2">
             <Link href="/admin/jadwal" className={btnGhost}>Batal</Link>
-            <button type="button" className={btnPrimary} disabled={!lengkap || memeriksa || pending || !!hasil?.conflict} onClick={simpan}>
+            <button type="button" className={btnPrimary} disabled={!lengkap || sedangMemeriksa || pending || !!hasilTerlihat?.conflict} onClick={simpan}>
               {pending ? 'Menyimpan...' : 'Simpan Jadwal'}
             </button>
           </div>

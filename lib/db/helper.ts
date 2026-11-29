@@ -1,5 +1,6 @@
 // Pernak-pernik kecil yang dipakai file-file di folder lib/db.
 import type { Prisma } from '@prisma/client';
+import type { Room } from '@/types';
 
 // "db" boleh berupa prisma biasa ATAU "tx" (koneksi di dalam transaksi).
 // Dengan begitu satu fungsi bisa dipakai di dua situasi.
@@ -17,4 +18,32 @@ export function labelKelas(kelas: { tipe: string; kode: string }): string {
 // Mengubah tanggal (Date) menjadi teks 'YYYY-MM-DD'
 export function tanggalKeString(tanggal: Date): string {
   return tanggal.toISOString().slice(0, 10);
+}
+
+export function ubahDataRuangan(ruangan: {
+  id: number;
+  name: string;
+  floor: number;
+  capacity: number;
+  facilities: Prisma.JsonValue;
+}): Room {
+  if (!Array.isArray(ruangan.facilities)) {
+    throw new Error(`Fasilitas ruangan ${ruangan.name} bukan daftar`);
+  }
+
+  const facilities: string[] = [];
+  for (const item of ruangan.facilities) {
+    if (typeof item !== 'string') {
+      throw new Error(`Fasilitas ruangan ${ruangan.name} harus berupa teks`);
+    }
+    facilities.push(item);
+  }
+
+  return {
+    id: ruangan.id,
+    name: ruangan.name,
+    floor: ruangan.floor,
+    capacity: ruangan.capacity,
+    facilities: facilities,
+  };
 }
