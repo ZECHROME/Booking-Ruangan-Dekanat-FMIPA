@@ -29,9 +29,10 @@ export async function cekBentrokAction(i: Omit<BookInput, 'reason'>): Promise<Co
   return cekBentrokBooking(i);
 }
 
+// Booking ruang pengganti sekarang async karena menyimpan ke database (dengan transaksi).
 export async function bookAction(i: BookInput): Promise<Result> {
   const user = await requireRole('KORMA');
-  const r = bookRuangPengganti(user, i);
+  const r = await bookRuangPengganti(user, i);
   if (r.ok) revalidatePath('/', 'layout');
   return r;
 }
