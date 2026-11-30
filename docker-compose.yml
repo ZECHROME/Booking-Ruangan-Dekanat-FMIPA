@@ -1,0 +1,35 @@
+# ALTERNATIF XAMPP: menjalankan MySQL + phpMyAdmin lewat Docker.
+#   docker compose up -d
+#   phpMyAdmin : http://localhost:8080   (user: root, password: root)
+# Lalu di .env pakai:
+#   DATABASE_URL="mysql://root:root@localhost:3307/booking_fmipa"
+# Port MySQL di komputer = 3307 supaya tidak bentrok kalau XAMPP juga menyala di 3306.
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: booking-fmipa-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: booking_fmipa
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    ports:
+      - "3307:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+
+  phpmyadmin:
+    image: phpmyadmin:5
+    container_name: booking-fmipa-phpmyadmin
+    restart: unless-stopped
+    depends_on:
+      - mysql
+    environment:
+      PMA_HOST: mysql
+      PMA_USER: root
+      PMA_PASSWORD: root
+    ports:
+      - "8080:80"
+
+volumes:
+  mysql_data:

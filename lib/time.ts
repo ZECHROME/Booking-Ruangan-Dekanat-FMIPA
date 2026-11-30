@@ -56,26 +56,28 @@ export function tanggalBerikutnya(hari: number, dari: string): string {
 export const waktuSekarangWITA = (): string =>
   new Date().toLocaleTimeString('en-GB', { timeZone: 'Asia/Makassar', hour: '2-digit', minute: '2-digit', hour12: false });
 
-export function tanggalHariIniWITA(sekarang: Date = new Date()): string {
-  const bagianTanggal = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Makassar',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(sekarang);
-  let tahun = '';
-  let bulan = '';
-  let hari = '';
-
-  for (const bagian of bagianTanggal) {
-    if (bagian.type === 'year') {
-      tahun = bagian.value;
-    } else if (bagian.type === 'month') {
-      bulan = bagian.value;
-    } else if (bagian.type === 'day') {
-      hari = bagian.value;
-    }
+// Tanggal hari ini di WITA, format 'YYYY-MM-DD'.
+// Untuk demo/uji di akhir pekan, isi APP_TODAY di file .env (contoh: APP_TODAY=2026-11-30).
+export function tanggalHariIni(): string {
+  const timpa = process.env.APP_TODAY;
+  if (timpa !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(timpa)) {
+    return timpa;
   }
+  return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Makassar' });
+}
 
-  return `${tahun}-${bulan}-${hari}`;
+// Jam sekarang di WITA dalam menit sejak 00:00 (untuk status Selesai / Berlangsung / Terjadwal).
+export function menitSekarangWITA(): number {
+  return jamKeMenit(waktuSekarangWITA());
+}
+
+// Tanggal + jam dari objek Date (disimpan UTC di database) -> teks jam WITA 'HH:MM'.
+export function jamWITA(tanggal: Date): string {
+  return tanggal.toLocaleTimeString('en-GB', {
+    timeZone: 'Asia/Makassar', hour: '2-digit', minute: '2-digit', hour12: false,
+  });
+}
+
+export function tanggalHariIniWITA(sekarang: Date = new Date()): string {
+  return sekarang.toLocaleDateString('en-CA', { timeZone: 'Asia/Makassar' });
 }

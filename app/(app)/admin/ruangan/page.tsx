@@ -1,22 +1,24 @@
-import { RuanganManager } from '@/components/admin/RuanganManager';
+import { Suspense } from 'react';
 import { PageHeader } from '@/components/layout/PageHeader';
-import { ubahDataRuangan } from '@/lib/db/helper';
+import { RuanganManager } from '@/components/admin/RuanganManager';
 import { requireRole } from '@/lib/auth';
-import { prisma } from '@/lib/prisma';
+import { ambilDaftarRuangan } from '@/lib/db/ruangan';
 
-export default async function Page() {
+export default function Page() {
+  return (
+    <Suspense fallback={<p className="p-8 text-sm text-zinc-400">Memuat data ruangan...</p>}>
+      <Konten />
+    </Suspense>
+  );
+}
+
+async function Konten() {
   await requireRole('ADMIN');
-
-  const dataRuangan = await prisma.room.findMany({ orderBy: { name: 'asc' } });
-  const rooms = dataRuangan.map(ubahDataRuangan);
+  const rooms = await ambilDaftarRuangan();
 
   return (
     <>
-      <PageHeader
-        eyebrow="Admin"
-        title="Master Ruangan"
-        description="Kelola inventaris ruang perkuliahan dan fasilitasnya."
-      />
+      <PageHeader eyebrow="Admin" title="Master Ruangan" description="Kelola data ruangan, kapasitas, dan fasilitas." />
       <RuanganManager rooms={rooms} />
     </>
   );

@@ -1,13 +1,23 @@
+import { Suspense } from 'react';
 import Link from 'next/link';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { requireRole } from '@/lib/auth';
 import { ambilSemesterAktif } from '@/lib/db/semester';
-import { labelKelas } from '@/lib/db/helper';
-import { NAMA_HARI, rentangJam } from '@/lib/time';
-import { btnPrimary, cardCls } from '@/lib/ui';
 import { prisma } from '@/lib/prisma';
+import { menitKeJam } from '@/lib/time';
+import { btnPrimary, cardCls } from '@/lib/ui';
 
-export default async function Page() {
+const HARI = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+
+export default function Page() {
+  return (
+    <Suspense fallback={<p className="p-8 text-sm text-zinc-400">Memuat data jadwal...</p>}>
+      <Konten />
+    </Suspense>
+  );
+}
+
+async function Konten() {
   await requireRole('ADMIN');
 
   const semester = await ambilSemesterAktif();
@@ -21,7 +31,7 @@ export default async function Page() {
     );
   }
 
-  const schedules = await prisma.schedule.findMany({
+  const jadwal = await prisma.schedule.findMany({
     where: { semesterId: semester.id },
     include: { course: true, kelas: true, room: true, dosen: true },
     orderBy: [{ hari: 'asc' }, { startTime: 'asc' }],
@@ -29,54 +39,43 @@ export default async function Page() {
 
   return (
     <>
-      <PageHeader
-        eyebrow="Admin"
-        title="Master Jadwal"
-        description={`Jadwal kuliah semester ${semester.nama}.`}
-        action={<Link href="/admin/jadwal/input" className={btnPrimary}>Input Jadwal</Link>}
-      />
-      <section className={`${cardCls} overflow-x-auto p-5`}>
-        {schedules.length === 0 ? (
-          <p className="py-10 text-center text-sm text-zinc-500">
-            Belum ada jadwal kuliah. Tekan Input Jadwal untuk menambahkan jadwal.
-          </p>
-        ) : (
-          <table className="w-full min-w-[760px] text-left text-sm">
-            <thead>
-              <tr className="border-b border-zinc-800 text-xs text-zinc-500">
-                <th className="py-2 pr-4 font-medium">Hari / Jam</th>
-                <th className="py-2 pr-4 font-medium">Mata kuliah</th>
-                <th className="py-2 pr-4 font-medium">Kelas</th>
-                <th className="py-2 pr-4 font-medium">Ruangan</th>
-                <th className="py-2 pr-4 font-medium">Dosen</th>
-                <th className="py-2 text-right font-medium">Aksi</th>
+      <PageHeader eyebrow="Admin" title="Master Jadwal" description={`Daftar jadwal semester ${semester.nama}.`} />
+      <div className="mb-4 flex justify-end">
+        <Link href="/admin/jadwal/input" className={btnPrimary}>Input Jadwal</Link>
+      </div>
+      <div className={`${cardCls} overflow-x-auto`}>
+        <table className="w-full text-left text-sm">
+          <thead className="text-xs uppercase text-zinc-400">
+            <tr>
+              <th className="p-3">Hari</th>
+              <th className="p-3">Jam</th>
+              <th className="p-3">Mata Kuliah</th>
+              <th className="p-3">Kelas</th>
+              <th className="p-3">Ruangan</th>
+              <th className="p-3">Dosen</th>
+              <th className="p-3"></th>
+            </tr>
+          </thead>
+          <tbody>
+            {jadwal.length === 0 && (
+              <tr><td colSpan={7} className="p-6 text-center text-zinc-400">Belum ada jadwal.</td></tr>
+            )}
+            {jadwal.map((j) => (
+              <tr key={j.id} className="border-t border-zinc-800">
+                <td className="p-3">{HARI[j.hari]}</td>
+                <td className="p-3">{menitKeJam(j.startTime)}–{menitKeJam(j.endTime)}</td>
+                <td className="p-3">{j.course.nama}</td>
+                <td className="p-3">{j.kelas.kode}</td>
+                <td className="p-3">{j.room.name}</td>
+                <td className="p-3">{j.dosen.nama}</td>
+                <td className="p-3 text-right">
+                  <Link href={`/admin/jadwal/${j.id}`} className="text-zinc-300 underline">Ubah</Link>
+                </td>
               </tr>
-            </thead>
-            <tbody>
-              {schedules.map((schedule) => (
-                <tr key={schedule.id} className="border-b border-zinc-900">
-                  <td className="py-3 pr-4 text-zinc-300">
-                    {NAMA_HARI[schedule.hari]}<br />
-                    <span className="text-xs text-zinc-500">{rentangJam(schedule.startTime, schedule.endTime)}</span>
-                  </td>
-                  <td className="py-3 pr-4">
-                    <span className="font-medium">{schedule.course.nama}</span><br />
-                    <span className="text-xs text-zinc-500">{schedule.course.kode} · {schedule.course.sks} SKS</span>
-                  </td>
-                  <td className="py-3 pr-4 text-zinc-400">{labelKelas(schedule.kelas)} · {schedule.angkatan}</td>
-                  <td className="py-3 pr-4 text-zinc-400">{schedule.room.name}</td>
-                  <td className="py-3 pr-4 text-zinc-400">{schedule.dosen.nama}</td>
-                  <td className="py-3 text-right">
-                    <Link href={`/admin/jadwal/${schedule.id}`} className="text-xs text-zinc-300 hover:underline">
-                      Ubah
-                    </Link>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </section>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </>
   );
 }
