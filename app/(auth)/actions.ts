@@ -2,7 +2,7 @@
 import { redirect } from 'next/navigation';
 import { createSession } from '@/lib/auth';
 import { ROLE_HOME } from '@/lib/constants';
-import { angkatanTerbaru } from '@/lib/mock-data';
+import { ambilAngkatanTerbaru } from '@/lib/db/semester';
 import { prisma } from '@/lib/prisma';
 import { cekPassword } from '@/lib/password';
 import {
@@ -63,6 +63,7 @@ export async function daftarAction(_prev: AuthState, fd: FormData): Promise<Auth
 
   const d = parsed.data;
   const angkatan = angkatanDariNim(d.nim);
+  const angkatanTerbaru = await ambilAngkatanTerbaru();
   if (angkatan > angkatanTerbaru) return { values, errors: { nim: 'Angkatan pada NIM tidak valid' } };
 
   const sudahAda = await cariUserByNim(d.nim);

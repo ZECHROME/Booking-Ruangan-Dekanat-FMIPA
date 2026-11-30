@@ -55,3 +55,25 @@ export function tanggalBerikutnya(hari: number, dari: string): string {
 
 export const waktuSekarangWITA = (): string =>
   new Date().toLocaleTimeString('en-GB', { timeZone: 'Asia/Makassar', hour: '2-digit', minute: '2-digit', hour12: false });
+
+// Tanggal hari ini di WITA, format 'YYYY-MM-DD'.
+// Untuk demo/uji di akhir pekan, isi APP_TODAY di file .env (contoh: APP_TODAY=2026-11-30).
+export function tanggalHariIni(): string {
+  const timpa = process.env.APP_TODAY;
+  if (timpa !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(timpa)) {
+    return timpa;
+  }
+  return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Makassar' });
+}
+
+// Jam sekarang di WITA dalam menit sejak 00:00 (untuk status Selesai / Berlangsung / Terjadwal).
+export function menitSekarangWITA(): number {
+  return jamKeMenit(waktuSekarangWITA());
+}
+
+// Tanggal + jam dari objek Date (disimpan UTC di database) -> teks jam WITA 'HH:MM'.
+export function jamWITA(tanggal: Date): string {
+  return tanggal.toLocaleTimeString('en-GB', {
+    timeZone: 'Asia/Makassar', hour: '2-digit', minute: '2-digit', hour12: false,
+  });
+}

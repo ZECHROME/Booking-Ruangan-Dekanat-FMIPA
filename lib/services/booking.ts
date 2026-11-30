@@ -1,136 +1,95 @@
 // ATURAN BISNIS booking. Halaman dan action hanya memanggil fungsi di sini.
-import {
-  MOCK_TODAY, bookings, getCourse, getKelas, getRoom, kormaAssignments, labelKelas, schedules, semesterAktif,
-} from '@/lib/mock-data';
-import { hariDariTanggal } from '@/lib/time';
-import { bolehPindah } from '@/lib/services/booking-state';
+// Semua data sekarang berasal dari database MySQL (lihat lib/db/booking.ts), bukan data dummy lagi.
+// Karena database bersifat asinkron, fungsi yang menyentuh database sekarang async: pemanggil wajib "await".
+import { tanggalHariIni } from '@/lib/time';
 import { detectRoomConflict } from '@/lib/services/conflict';
-import { addHistory, addLog, nextId } from '@/lib/store';
-import { MAX_ALASAN } from '@/lib/constants';
-import { simpanBookingPengganti } from '@/lib/db/booking';
-import type { Booking, BookingStatus, User } from '@/types';
+import { MAX_ALASAN } from '../../lib/constants';
+import {
+  ambilItemKorma, simpanBookingPengganti, ubahStatusKelas,
+  type BookingInput, type HasilBooking, type KormaItem, type TargetStatus,
+} from '@/lib/db/booking';
+import type { User } from '@/types';
 
-export type KormaItem = {
-  key: string;
-  kind: 'schedule' | 'booking';
-  scheduleId?: number;
-  bookingId?: number;
-  judul: string;
-  kelasLabel: string;
-  roomName: string;
-  startTime: number;
-  endTime: number;
-  status: BookingStatus;
-};
+// Tipe lama tetap ada supaya komponen yang sudah mengimpornya (KormaClassList, dll.) tidak perlu diubah.
+export type { KormaItem };
+export type Result = HasilBooking;
+export type BookInput = BookingInput;
 
-export type Result = { ok: boolean; message: string };
 const gagal = (message: string): Result => ({ ok: false, message });
 
-export const kelasMilikKorma = (userId: number): number[] =>
-  kormaAssignments
-    .filter((a) => a.userId === userId && a.isActive && a.semester === semesterAktif)
-    .map((a) => a.kelasId);
+// Kelas yang dipegang seorang Korma pada semester aktif (sekarang dibaca dari database, jadi async).
+export { kelasMilikKorma } from '@/lib/db/korma';
 
 // Daftar kelas yang dipegang Korma pada satu tanggal (jadwal kuliah + booking pengganti).
-export function getKormaItems(userId: number, tanggal: string): KormaItem[] {
-  const kelasIds = kelasMilikKorma(userId);
-  const hari = hariDariTanggal(tanggal);
-  const items: KormaItem[] = [];
+export async function getKormaItems(userId: number, tanggal: string = tanggalHariIni()): Promise<KormaItem[]> {
+  return await ambilItemKorma(userId, tanggal);
+}
 
-  for (const s of schedules.filter((x) => kelasIds.includes(x.kelasId) && x.hari === hari)) {
-    const ov = bookings.find((b) => b.scheduleId === s.id && b.tanggal === tanggal);
-    items.push({
-      key: `s-${s.id}`, kind: 'schedule', scheduleId: s.id,
-      judul: getCourse(s.courseId)?.nama ?? '-',
-      kelasLabel: labelKelas(getKelas(s.kelasId)!),
-      roomName: getRoom(s.roomId)?.name ?? '-',
-      startTime: s.startTime, endTime: s.endTime,
-      status: ov?.status ?? 'SHADOW_BOOKED',
-    });
+// Konfirmasi Jalan: SHADOW_BOOKED -> CONFIRMED.
+export async function konfirmasiKelas(
+  user: User,
+  target: TargetStatus,
+  tanggal: string = tanggalHariIni(),
+): Promise<Result> {
+  return await ubahStatusKelas({ id: user.id, nama: user.nama }, target, tanggal, 'CONFIRMED', null);
+}
+
+// Lepas Slot: status apa pun (selain RELEASED) -> RELEASED, wajib ada alasan.
+export async function lepasSlot(
+  user: User,
+  target: TargetStatus,
+  alasan: string,
+  tanggal: string = tanggalHariIni(),
+): Promise<Result> {
+  const alasanBersih = alasan.trim();
+  if (alasanBersih === '') {
+    return gagal('Alasan wajib dipilih');
   }
-  for (const b of bookings.filter((x) => x.scheduleId === null && kelasIds.includes(x.kelasId) && x.tanggal === tanggal)) {
-    items.push({
-      key: `b-${b.id}`, kind: 'booking', bookingId: b.id,
-      judul: b.reason ?? 'Booking ruang pengganti',
-      kelasLabel: labelKelas(getKelas(b.kelasId)!),
-      roomName: getRoom(b.roomId)?.name ?? '-',
-      startTime: b.startTime, endTime: b.endTime, status: b.status,
-    });
+  if (alasanBersih.length > MAX_ALASAN) {
+    return gagal(`Alasan maksimal ${MAX_ALASAN} karakter`);
   }
-  return items.sort((a, b) => a.startTime - b.startTime);
+  return await ubahStatusKelas({ id: user.id, nama: user.nama }, target, tanggal, 'RELEASED', alasanBersih);
 }
 
-type Target = { scheduleId?: number; bookingId?: number };
-
-// Menemukan booking (atau jadwal tanpa booking) dan memastikan milik Korma ini.
-function resolve(user: User, t: Target, tanggal: string) {
-  const kelasIds = kelasMilikKorma(user.id);
-  if (t.scheduleId !== undefined) {
-    const s = schedules.find((x) => x.id === t.scheduleId);
-    if (!s) return { error: 'Jadwal tidak ditemukan' };
-    if (!kelasIds.includes(s.kelasId)) return { error: 'Kelas ini bukan tanggung jawab Anda' };
-    const booking = bookings.find((b) => b.scheduleId === s.id && b.tanggal === tanggal);
-    return { schedule: s, booking, kelasId: s.kelasId, status: (booking?.status ?? 'SHADOW_BOOKED') as BookingStatus };
-  }
-  const b = bookings.find((x) => x.id === t.bookingId);
-  if (!b) return { error: 'Booking tidak ditemukan' };
-  if (!kelasIds.includes(b.kelasId)) return { error: 'Booking ini bukan milik kelas Anda' };
-  return { booking: b, kelasId: b.kelasId, status: b.status };
-}
-
-function pindahStatus(user: User, t: Target, tanggal: string, ke: BookingStatus, reason?: string): Result {
-  const r = resolve(user, t, tanggal);
-  if ('error' in r && r.error) return gagal(r.error);
-  if (!bolehPindah(r.status!, ke)) return gagal(`Status ${r.status} tidak dapat diubah menjadi ${ke}`);
-
-  let booking: Booking | undefined = r.booking;
-  const dari = r.status!;
-  if (booking) {
-    booking.status = ke;
-    if (reason) booking.reason = reason;
-  } else if (r.schedule) {
-    const s = r.schedule;
-    booking = {
-      id: nextId(bookings), scheduleId: s.id, roomId: s.roomId, kelasId: s.kelasId, tanggal,
-      startTime: s.startTime, endTime: s.endTime, status: ke, reason, bookedBy: user.id,
-    };
-    bookings.push(booking);
-  }
-  addHistory({ bookingId: booking!.id, fromStatus: dari, toStatus: ke, actorId: user.id, note: reason });
-  return { ok: true, message: '' };
-}
-
-export function konfirmasiKelas(user: User, t: Target, tanggal = MOCK_TODAY): Result {
-  const r = resolve(user, t, tanggal);
-  if ('error' in r && r.error) return gagal(r.error);
-  if (r.status !== 'SHADOW_BOOKED') return gagal('Konfirmasi hanya untuk kelas berstatus Shadow Booked');
-  const res = pindahStatus(user, t, tanggal, 'CONFIRMED');
-  if (res.ok) addLog('KELAS_DIKONFIRMASI', `${user.nama} mengonfirmasi kelas berjalan`);
-  return res;
-}
-
-export function lepasSlot(user: User, t: Target, alasan: string, tanggal = MOCK_TODAY): Result {
-  if (!alasan.trim()) return gagal('Alasan wajib dipilih');
-  if (alasan.length > MAX_ALASAN) return gagal(`Alasan maksimal ${MAX_ALASAN} karakter`);
-  const res = pindahStatus(user, t, tanggal, 'RELEASED', alasan);
-  if (res.ok) addLog('SLOT_DILEPAS', `${user.nama} melepas slot. Alasan: ${alasan}`);
-  return res;
-}
-
-export type BookInput = { roomId: number; tanggal: string; startTime: number; endTime: number; reason: string };
-
+// Memeriksa FORMAT input booking. Mengembalikan teks error, atau null kalau valid.
+// (Keberadaan ruangan dan bentrok diperiksa di dalam transaksi database, lib/db/booking.ts.)
 export function validasiBooking(input: BookInput): string | null {
-  // Keberadaan ruangan diperiksa di dalam transaksi database (lib/db/booking.ts).
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.tanggal)) return 'Tanggal tidak valid';
-  if (input.tanggal < MOCK_TODAY) return 'Tanggal tidak boleh sebelum hari ini';
-  if (!(input.startTime < input.endTime)) return 'Jam selesai harus setelah jam mulai';
-  if (!input.reason.trim()) return 'Alasan pemesanan wajib diisi';
-  if (input.reason.length > MAX_ALASAN) return `Alasan maksimal ${MAX_ALASAN} karakter`;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.tanggal)) {
+    return 'Tanggal tidak valid';
+  }
+
+  // Tanggal harus benar-benar ada di kalender (2026-02-31 ditolak)
+  const [tahun, bulan, hari] = input.tanggal.split('-').map(Number);
+  const tanggalUji = new Date(Date.UTC(tahun, bulan - 1, hari));
+  if (
+    tanggalUji.getUTCFullYear() !== tahun
+    || tanggalUji.getUTCMonth() !== bulan - 1
+    || tanggalUji.getUTCDate() !== hari
+  ) {
+    return 'Tanggal tidak valid';
+  }
+
+  if (input.tanggal < tanggalHariIni()) {
+    return 'Tanggal tidak boleh sebelum hari ini';
+  }
+  if (!Number.isInteger(input.startTime) || !Number.isInteger(input.endTime) || input.startTime < 0 || input.endTime > 24 * 60) {
+    return 'Jam tidak valid';
+  }
+  if (!(input.startTime < input.endTime)) {
+    return 'Jam selesai harus setelah jam mulai';
+  }
+  if (!input.reason.trim()) {
+    return 'Alasan pemesanan wajib diisi';
+  }
+  if (input.reason.trim().length > MAX_ALASAN) {
+    return `Alasan maksimal ${MAX_ALASAN} karakter`;
+  }
   return null;
 }
 
-export function cekBentrokBooking(input: Omit<BookInput, 'reason'>) {
-  return detectRoomConflict(input);
+// Cek bentrok langsung saat form diisi (hanya informasi awal; pengaman sebenarnya di bookRuangPengganti).
+export async function cekBentrokBooking(input: Omit<BookInput, 'reason'>) {
+  return await detectRoomConflict(input);
 }
 
 // Format input diperiksa di sini, lalu penyimpanan + cek bentrok + kunci anti double-booking
@@ -140,5 +99,8 @@ export async function bookRuangPengganti(user: User, input: BookInput): Promise<
   if (err) {
     return gagal(err);
   }
-  return await simpanBookingPengganti({ id: user.id, nama: user.nama }, input);
+  return await simpanBookingPengganti(
+    { id: user.id, nama: user.nama },
+    { ...input, reason: input.reason.trim() },
+  );
 }

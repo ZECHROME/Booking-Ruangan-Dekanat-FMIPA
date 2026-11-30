@@ -3,7 +3,7 @@
 // Pemilik file ini: Kenneth. Xean mengajukan perubahan lewat Kenneth.
 //
 // Cara pakai (setelah mengubah file ini):
-//   npx prisma db push      -> membuat / memperbarui tabel di MySQL
+//   npx prisma db push      -> membuat / memperbarui tabel di MySQL (terlihat di phpMyAdmin)
 //   npx prisma generate     -> membuat ulang Prisma Client (otomatis ikut db push)
 //
 // Aturan penamaan:
@@ -117,6 +117,12 @@ model KormaAssignment {
   isActive   Boolean   @default(true)
   assignedAt DateTime  @default(now())
   revokedAt  DateTime?
+
+  // PENJAGA DI LEVEL DATABASE untuk aturan "satu Korma aktif per kelas per semester".
+  // Selama aktif diisi "<kelasId>-<semesterId>" (contoh: "2-1"), setelah dicabut diisi NULL.
+  // Karena kolom ini UNIQUE, MySQL sendiri menolak penugasan kedua untuk kelas + semester yang sama,
+  // walaupun ada bug di kode aplikasi. (NULL boleh banyak, jadi riwayat pencabutan tidak terganggu.)
+  aktifKey   String?   @unique @db.VarChar(30)
 
   user     User     @relation(fields: [userId], references: [id])
   kelas    Kelas    @relation(fields: [kelasId], references: [id])
