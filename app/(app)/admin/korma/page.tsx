@@ -1,3 +1,4 @@
+import { Suspense } from 'react';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { KormaManager } from '@/components/admin/KormaManager';
 import { requireRole } from '@/lib/auth';
@@ -6,9 +7,15 @@ import { ambilAngkatanTerbaru, ambilSemesterAktif } from '@/lib/db/semester';
 import { ambilDaftarKorma } from '@/lib/db/korma';
 import { ambilDaftarMahasiswa } from '@/lib/db/user';
 
-export const instant = false;
+export default function Page() {
+  return (
+    <Suspense fallback={<p className="p-8 text-sm text-zinc-400">Memuat data Korma...</p>}>
+      <Konten />
+    </Suspense>
+  );
+}
 
-export default async function Page() {
+async function Konten() {
   await requireRole('ADMIN');
 
   const semester = await ambilSemesterAktif();
@@ -22,7 +29,6 @@ export default async function Page() {
     );
   }
 
-  // Semua data diambil dari database
   const rows = await ambilDaftarKorma();
   const mahasiswa = await ambilDaftarMahasiswa();
   const kelasList = await prisma.kelas.findMany({ orderBy: { id: 'asc' } });
