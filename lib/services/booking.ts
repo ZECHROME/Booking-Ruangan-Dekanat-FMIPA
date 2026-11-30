@@ -3,7 +3,7 @@
 // Karena database bersifat asinkron, fungsi yang menyentuh database sekarang async: pemanggil wajib "await".
 import { tanggalHariIni } from '@/lib/time';
 import { detectRoomConflict } from '@/lib/services/conflict';
-import { MAX_ALASAN } from '../../lib/constants';
+import { MAX_ALASAN } from '@/lib/constants';
 import {
   ambilItemKorma, simpanBookingPengganti, ubahStatusKelas,
   type BookingInput, type HasilBooking, type KormaItem, type TargetStatus,

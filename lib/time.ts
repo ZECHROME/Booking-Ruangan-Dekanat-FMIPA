@@ -77,3 +77,7 @@ export function jamWITA(tanggal: Date): string {
     timeZone: 'Asia/Makassar', hour: '2-digit', minute: '2-digit', hour12: false,
   });
 }
+
+export function tanggalHariIniWITA(sekarang: Date = new Date()): string {
+  return sekarang.toLocaleDateString('en-CA', { timeZone: 'Asia/Makassar' });
+}
