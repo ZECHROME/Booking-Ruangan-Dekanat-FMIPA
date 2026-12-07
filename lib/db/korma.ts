@@ -1,5 +1,6 @@
 // Semua urusan tabel korma_assignments (Master Korma).
 // Aturan utama: SATU Korma aktif untuk setiap kelas pada satu semester.
+import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { ambilSemesterAktif } from '@/lib/db/semester';
 import { catatLog } from '@/lib/db/log';
@@ -10,6 +11,12 @@ import type { DB } from '@/lib/db/helper';
 export type KormaConflict = { nama: string; kelas: string; semester: string; sejak: string };
 export type HasilKorma = { ok: boolean; message: string; conflict?: KormaConflict };
 export type BarisKorma = { id: number; nama: string; kelas: string; noHp: string; matkul: string };
+
+// Isi kolom korma_assignments.aktifKey. Kolom itu UNIQUE, jadi database sendiri menolak
+// dua Korma aktif untuk kelas + semester yang sama (pengaman terakhir kalau kode salah).
+export function kunciAktif(kelasId: number, semesterId: number): string {
+  return `${kelasId}-${semesterId}`;
+}
 
 // ---------------------------------------------------------------------
 // Daftar Korma aktif (untuk tabel Master Korma)
@@ -151,6 +158,7 @@ export async function tetapkanKorma(input: {
           semesterId: semester.id,
           noHp: input.noHp,
           isActive: true,
+          aktifKey: kunciAktif(kelas.id, semester.id),
         },
       });
       await tx.user.update({ where: { id: user.id }, data: { role: 'KORMA' } });
@@ -169,6 +177,10 @@ export async function tetapkanKorma(input: {
 
     return hasil;
   } catch (error) {
+    // P2002 = nilai unik kembar: database menolak Korma kedua pada kelas + semester yang sama.
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      return { ok: false, message: 'Kelas ini sudah memiliki Korma aktif pada semester ini' };
+    }
     console.error('Gagal menetapkan Korma:', error);
     return { ok: false, message: 'Terjadi kesalahan pada server. Coba lagi.' };
   }
@@ -191,7 +203,8 @@ export async function cabutKorma(assignmentId: number, adminId: number): Promise
       // Tandai tidak aktif + isi tanggal pencabutan
       await tx.kormaAssignment.update({
         where: { id: item.id },
-        data: { isActive: false, revokedAt: new Date() },
+        // aktifKey dikosongkan supaya kelas ini bisa diberi Korma baru (NULL boleh banyak).
+        data: { isActive: false, revokedAt: new Date(), aktifKey: null },
       });
 
       // Kalau mahasiswa ini tidak memegang kelas lain lagi, role kembali jadi MAHASISWA

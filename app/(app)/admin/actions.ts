@@ -2,14 +2,13 @@
 import { Prisma } from '@prisma/client';
 import { revalidatePath } from 'next/cache';
 import { requireRole } from '@/lib/auth';
-import { angkatanTerbaru } from '@/lib/mock-data';
 import { detectScheduleConflict } from '@/lib/services/conflict';
 import { MAX_NO_HP } from '@/lib/constants';
 import { jamKeMenit } from '@/lib/time';
 import { prisma } from '@/lib/prisma';
 import { catatLog } from '@/lib/db/log';
 import { labelKelas } from '@/lib/db/helper';
-import { ambilSemesterAktif } from '@/lib/db/semester';
+import { ambilAngkatanTerbaru, ambilSemesterAktif } from '@/lib/db/semester';
 import { cariUserById } from '@/lib/db/user';
 import {
   cabutKorma, tetapkanKorma, ubahNoHpKorma, type KormaConflict as DbKormaConflict,
@@ -146,6 +145,7 @@ export async function tetapkanKormaAction(i: KormaInput): Promise<KormaResult> {
   const noHp = i.noHp.replace(/\s|-/g, '');
 
   const semester = await ambilSemesterAktif();
+  const angkatanTerbaru = await ambilAngkatanTerbaru();
   const user = await cariUserById(i.userId);
   const kelas = await prisma.kelas.findUnique({ where: { id: i.kelasId } });
 
@@ -228,7 +228,7 @@ function formatJamValid(jam: string): boolean {
 async function cekJadwal(i: JadwalInput) {
   const errors: Record<string, string> = {};
 
-  const [course, kelas, room, dosen, semester, mahasiswaTerbaru] = await Promise.all([
+  const [course, kelas, room, dosen, semester, angkatanTerbaru] = await Promise.all([
     Number.isInteger(i.courseId) && i.courseId > 0
       ? prisma.course.findUnique({ where: { id: i.courseId } })
       : null,
@@ -242,11 +242,7 @@ async function cekJadwal(i: JadwalInput) {
       ? prisma.dosen.findUnique({ where: { id: i.dosenId } })
       : null,
     ambilSemesterAktif(),
-    prisma.user.findFirst({
-      where: { role: { not: 'ADMIN' } },
-      orderBy: { angkatan: 'desc' },
-      select: { angkatan: true },
-    }),
+    ambilAngkatanTerbaru(),
   ]);
 
   if (course === null) errors.courseId = 'Pilih mata kuliah';
@@ -262,7 +258,6 @@ async function cekJadwal(i: JadwalInput) {
   ) {
     errors.selesai = 'Jam selesai harus setelah jam mulai';
   }
-  const angkatanTerbaru = mahasiswaTerbaru?.angkatan ?? new Date().getFullYear();
   if (kelas?.tipe === 'MKU' && i.angkatan !== angkatanTerbaru) errors.kelasId = 'Kelas MKU hanya untuk angkatan terbaru';
   if (!Number.isInteger(i.angkatan) || i.angkatan < 2000) errors.angkatan = 'Pilih angkatan yang valid';
   return { errors, semester };

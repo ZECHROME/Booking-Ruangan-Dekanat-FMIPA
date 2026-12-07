@@ -2,7 +2,7 @@ import { JadwalForm } from '@/components/admin/JadwalForm';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { ubahDataRuangan } from '@/lib/db/helper';
 import { requireRole } from '@/lib/auth';
-import { ambilSemesterAktif } from '@/lib/db/semester';
+import { ambilAngkatanTerbaru, ambilSemesterAktif } from '@/lib/db/semester';
 import { prisma } from '@/lib/prisma';
 
 export default async function Page() {
@@ -19,19 +19,14 @@ export default async function Page() {
     );
   }
 
-  const [courses, dosen, kelasList, dataRuangan, mahasiswaTerbaru] = await Promise.all([
+  const [courses, dosen, kelasList, dataRuangan, angkatanTerbaru] = await Promise.all([
     prisma.course.findMany({ orderBy: { nama: 'asc' } }),
     prisma.dosen.findMany({ orderBy: { nama: 'asc' } }),
     prisma.kelas.findMany({ orderBy: [{ tipe: 'asc' }, { kode: 'asc' }] }),
     prisma.room.findMany({ orderBy: { name: 'asc' } }),
-    prisma.user.findFirst({
-      where: { role: { not: 'ADMIN' } },
-      orderBy: { angkatan: 'desc' },
-      select: { angkatan: true },
-    }),
+    ambilAngkatanTerbaru(),
   ]);
   const rooms = dataRuangan.map(ubahDataRuangan);
-  const angkatanTerbaru = mahasiswaTerbaru?.angkatan ?? new Date().getFullYear();
 
   return (
     <>

@@ -27,12 +27,23 @@ export function ubahDataRuangan(ruangan: {
   capacity: number;
   facilities: Prisma.JsonValue;
 }): Room {
-  if (!Array.isArray(ruangan.facilities)) {
+  // MySQL mengembalikan kolom JSON sebagai array. MariaDB (bawaan XAMPP) menyimpan JSON sebagai teks,
+  // jadi nilainya bisa datang sebagai string '["Proyektor","AC"]'. Dua-duanya ditangani di sini.
+  let daftarFasilitas: Prisma.JsonValue = ruangan.facilities;
+  if (typeof daftarFasilitas === 'string') {
+    try {
+      daftarFasilitas = JSON.parse(daftarFasilitas) as Prisma.JsonValue;
+    } catch {
+      throw new Error(`Fasilitas ruangan ${ruangan.name} bukan JSON yang valid`);
+    }
+  }
+
+  if (!Array.isArray(daftarFasilitas)) {
     throw new Error(`Fasilitas ruangan ${ruangan.name} bukan daftar`);
   }
 
   const facilities: string[] = [];
-  for (const item of ruangan.facilities) {
+  for (const item of daftarFasilitas) {
     if (typeof item !== 'string') {
       throw new Error(`Fasilitas ruangan ${ruangan.name} harus berupa teks`);
     }

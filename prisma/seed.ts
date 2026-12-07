@@ -33,21 +33,24 @@ async function main() {
     });
   }
 
-  // ---------- Ruangan ----------
+  // ---------- Ruangan: 13 ruangan resmi (dokumen desain bagian 4.1.4) ----------
+  // FMIPA 1.1-1.4, 2.1-2.4, 3.1-3.3, LABKOM 1-2. Angka kapasitas bisa diubah Admin lewat Master Ruangan.
+  const fasilitasKelas = ['Proyektor', 'Papan tulis', 'AC'];
+  const fasilitasLab = ['PC', 'Proyektor', 'AC'];
   const daftarRuangan = [
-    { name: 'FMIPA 1.1', floor: 1, capacity: 40, facilities: ['Proyektor', 'Papan tulis', 'AC'] },
-    { name: 'FMIPA 1.2', floor: 1, capacity: 40, facilities: ['Proyektor', 'Papan tulis', 'AC'] },
-    { name: 'FMIPA 1.3', floor: 1, capacity: 60, facilities: ['Proyektor', 'Papan tulis', 'AC'] },
-    { name: 'FMIPA 1.4', floor: 1, capacity: 40, facilities: ['Proyektor', 'Papan tulis'] },
-    { name: 'FMIPA 2.1', floor: 2, capacity: 40, facilities: ['Proyektor', 'Papan tulis', 'AC'] },
-    { name: 'FMIPA 2.2', floor: 2, capacity: 40, facilities: ['Proyektor', 'Papan tulis', 'AC'] },
-    { name: 'FMIPA 2.3', floor: 2, capacity: 60, facilities: ['Proyektor', 'Papan tulis', 'AC'] },
-    { name: 'FMIPA 2.4', floor: 2, capacity: 40, facilities: ['Proyektor', 'Papan tulis'] },
-    { name: 'FMIPA 3.1', floor: 3, capacity: 40, facilities: ['Proyektor', 'Papan tulis', 'AC'] },
-    { name: 'FMIPA 3.2', floor: 3, capacity: 40, facilities: ['Proyektor', 'Papan tulis', 'AC'] },
-    { name: 'FMIPA 3.3', floor: 3, capacity: 60, facilities: ['Proyektor', 'Papan tulis', 'AC'] },
-    { name: 'FMIPA 3.4', floor: 3, capacity: 40, facilities: ['Proyektor', 'Papan tulis'] },
-    { name: 'LAB KOMPUTER', floor: 0, capacity: 35, facilities: ['PC', 'Proyektor', 'AC'] },
+    { name: 'FMIPA 1.1', floor: 1, capacity: 26, facilities: fasilitasKelas },
+    { name: 'FMIPA 1.2', floor: 1, capacity: 26, facilities: fasilitasKelas },
+    { name: 'FMIPA 1.3', floor: 1, capacity: 26, facilities: fasilitasKelas },
+    { name: 'FMIPA 1.4', floor: 1, capacity: 26, facilities: fasilitasKelas },
+    { name: 'FMIPA 2.1', floor: 2, capacity: 26, facilities: fasilitasKelas },
+    { name: 'FMIPA 2.2', floor: 2, capacity: 26, facilities: fasilitasKelas },
+    { name: 'FMIPA 2.3', floor: 2, capacity: 26, facilities: fasilitasKelas },
+    { name: 'FMIPA 2.4', floor: 2, capacity: 26, facilities: fasilitasKelas },
+    { name: 'FMIPA 3.1', floor: 3, capacity: 60, facilities: fasilitasKelas },
+    { name: 'FMIPA 3.2', floor: 3, capacity: 60, facilities: fasilitasKelas },
+    { name: 'FMIPA 3.3', floor: 3, capacity: 60, facilities: fasilitasKelas },
+    { name: 'LABKOM 1', floor: 0, capacity: 60, facilities: fasilitasLab },
+    { name: 'LABKOM 2', floor: 0, capacity: 60, facilities: fasilitasLab },
   ];
   for (const ruangan of daftarRuangan) {
     await prisma.room.upsert({
@@ -59,6 +62,23 @@ async function main() {
       },
       create: ruangan,
     });
+  }
+
+  // Nama ruangan versi lama ('FMIPA 3.4', 'LAB KOMPUTER') dibersihkan kalau belum dipakai data lain,
+  // supaya jumlahnya tetap 13. Kalau sudah dipakai jadwal / booking, dibiarkan (Admin yang memutuskan).
+  const ruanganLama = ['FMIPA 3.4', 'LAB KOMPUTER'];
+  for (const nama of ruanganLama) {
+    const lama = await prisma.room.findUnique({ where: { name: nama } });
+    if (lama === null) {
+      continue;
+    }
+    const jumlahJadwal = await prisma.schedule.count({ where: { roomId: lama.id } });
+    const jumlahBooking = await prisma.booking.count({ where: { roomId: lama.id } });
+    if (jumlahJadwal === 0 && jumlahBooking === 0) {
+      await prisma.room.delete({ where: { id: lama.id } });
+    } else {
+      console.log(`Ruangan lama "${nama}" masih dipakai data lain, tidak dihapus.`);
+    }
   }
 
   // ---------- Mata kuliah ----------
@@ -139,6 +159,16 @@ async function main() {
         role: 'MAHASISWA',
         passwordHash: await hashPassword('password123'),
       },
+    });
+  }
+
+  // ---------- Penjaga "satu Korma aktif per kelas per semester" ----------
+  // Penugasan aktif yang dibuat sebelum kolom aktifKey ada diberi kunci. Aman dijalankan berulang.
+  const penugasanAktif = await prisma.kormaAssignment.findMany({ where: { isActive: true, aktifKey: null } });
+  for (const item of penugasanAktif) {
+    await prisma.kormaAssignment.update({
+      where: { id: item.id },
+      data: { aktifKey: `${item.kelasId}-${item.semesterId}` },
     });
   }
 
